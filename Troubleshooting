@@ -1,0 +1,222 @@
+First rule of EKS troubleshooting
+Never jump directly into pod logs.
+Always classify the problem first:
+Pods not starting → scheduling / image / node / IAM
+ Pods running but no traffic → service / ingress / security groups
+ Intermittent failures → networking / DNS / autoscaling
+ High latency → CPU throttling / network / storage
+ CrashLoopBackOff → app config / secrets / probes
+
+🧭 Standard troubleshooting flow
+
+Always follow this chain:
+User → DNS → LoadBalancer / Ingress → Service → Pod → Node → Network / IAM
+Breaking this order wastes time.
+
+🧩 1. Pods stuck in Pending
+Check first:
+
+kubectl describe pod <pod>
+Look for:
+0/X nodes are available
+Insufficient CPU or memory
+Node taints
+Common EKS causes:
+Node group scaled to zero
+Wrong instance type
+Pod requests exceed node capacity
+Missing tolerations
+Cluster Autoscaler not working
+Deep checks:
+
+kubectl get nodes
+kubectl describe node <node>
+
+💥 2. ImagePullBackOff / ErrImagePull
+Typical EKS causes:
+Node IAM role missing ECR permissions
+Wrong image tag
+Image in another region
+Missing imagePullSecrets
+Quick check:
+
+kubectl describe pod <pod>
+
+🔁 3. CrashLoopBackOff
+
+kubectl logs <pod> -c <container>
+kubectl logs <pod> --previous
+
+Common real causes:
+Missing environment variables
+Wrong ConfigMap path
+Secret key mismatch
+DB connectivity issues
+Liveness probe killing slow app
+👉 Most CrashLoopBackOff issues are application boot failures, not Kubernetes issues.
+
+
+4. Pods are running but traffic is not reaching
+Validate the chain:
+
+kubectl get svc
+kubectl get endpoints
+kubectl get ingress
+
+Check:
+
+Does service have endpoints?
+Do endpoints match pod IPs?
+Does ingress point to correct service and port?
+
+EKS specific:
+
+Node security group allows traffic from load balancer
+NodePort range allowed
+Load balancer health check path is correct
+Target group shows healthy targets
+
+👉 Very common mistake
+ Service port ≠ containerPort
+
+🧱 5. Service works inside cluster but not outside
+Test inside cluster:
+
+kubectl run test --image=busybox -it --rm -- sh
+wget http://<service-name>:<port>
+If it works internally:
+Check ingress annotations
+Check LB listeners
+Check security groups
+Check target group health
+
+🧭 6. DNS problems inside EKS
+
+Symptoms:
+
+Services cannot resolve each other
+External DNS fails
+
+Checks:
+
+kubectl get pods -n kube-system
+kubectl logs -n kube-system deployment/coredns
+
+Common causes:
+
+CoreDNS pods not running
+Node-to-node traffic blocked
+NetworkPolicy blocking DNS
+
+🕸️ 7. Pod-to-Pod networking failures
+
+Important EKS fact:
+ Pods receive IPs from VPC CIDR.
+
+Check:
+Subnet IP exhaustion
+VPC CNI health
+Security groups
+Network policies
+
+kubectl get pods -n kube-system | grep aws-node
+
+8. Node is NotReady
+
+kubectl describe node <node>
+
+Look for:
+
+Kubelet not posting status
+Disk pressure
+Memory pressure
+Real EKS causes:
+Instance lost network
+Disk full
+Bootstrap failure
+AMI mismatch with cluster version
+
+🔐 9. IAM & permission failures (very common)
+
+Typical failures:
+Pod cannot access S3, SQS, Secrets Manager
+AccessDenied errors
+
+Validate:
+Is IRSA used?
+Is service account annotated?
+Is trust policy correct?
+
+kubectl get sa <sa> -o yaml
+👉 One missing annotation can cause a full outage.
+📦 10. ConfigMap / Secret issues
+
+Symptoms:
+App starts but behaves wrongly
+App cannot read config
+Checks:
+
+kubectl describe pod <pod>
+kubectl get cm
+kubectl get secret
+
+Look for:
+Wrong key
+Wrong mount path
+Wrong namespace
+
+📈 11. High latency but CPU and memory are normal
+
+Experienced engineers check:
+
+Downstream dependency latency
+DB connection pool exhaustion
+Thread pool limits
+Ingress network hops
+TLS handshake overhead
+👉 Metrics alone never explain latency.
+ You must inspect the request path.
+
+
+12. Autoscaling not working
+
+HPA side:
+
+kubectl describe hpa
+Common issues:
+metrics-server missing
+resource requests not defined
+wrong target metrics
+Cluster Autoscaler side:
+Node group min/max wrong
+Missing IAM permissions
+nodeSelector / affinity blocking scale-out
+
+🛑 13. Rolling deployment breaks live traffic
+
+Verify:
+
+readinessProbe is correct
+maxUnavailable is too aggressive
+ALB/NLB deregistration delay
+App is not really ready when pod becomes Ready
+👉 Most deployment outages are caused by bad readiness probes.
+
+🧪 14. One-minute on-call checklist
+
+kubectl get pods -A
+kubectl get nodes
+kubectl get svc,ingress
+kubectl describe pod <bad-pod>
+kubectl logs <bad-pod> --previous
+
+🏁 Final mindset (what interviewers really look for)
+EKS troubleshooting is not about commands.
+
+It is about:
+ ✅ understanding the traffic path
+ ✅ understanding AWS networking boundaries
+ ✅ understanding Kubernetes control flow
+ ✅ separating platform problems from application failures
+Memorize this rule:
+Always troubleshoot EKS in layers — not in tools.
